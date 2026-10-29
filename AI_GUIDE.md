@@ -53,6 +53,7 @@ Exit codes: `0` success, `1` failure (an error line starting with `x` plus a hin
 | "give me the report as markdown / save it to a file" | `worklog report --markdown` or `worklog report -o <file.md>` |
 | "what did I do on <date>" | `worklog report -d YYYY-MM-DD` |
 | "where am I / what's my status / anything pending?" | `worklog today` (quick) or `worklog status` (detailed) |
+| "I'm done for the day" / "did all my files get uploaded?" / "check the server has my changes" | `worklog verify` (or `-d YYYY-MM-DD`, or explicit files) — the user must run it in their own terminal, it prompts for the SFTP password |
 
 Commit message style the user prefers (imperative, concise, no prefix):
 `Fix brand URL generation`, `Add crawlers for vendors 24, 489 and 106`, `Fix generic pre-dispatch image matching`.
@@ -111,6 +112,10 @@ Read-only; always safe. Development commits are computed as `main..work` (commit
 ### `worklog today` / `worklog status` — read-only dashboards
 
 Always safe to run. Run `worklog today` proactively before risky operations and after finishing a task for the user — it surfaces: dirty working tree, stash count, and whether `main` has snapshots not yet merged into `work` ("Pending merge" line). If pending merges exist, offer to merge (`git merge main` on `work`) or just run a no-op `worklog sync` scenario is NOT the fix — the fix is checking out `work` and merging.
+
+### `worklog verify [files...] [-d date]` — upload check over SFTP
+
+Read-only on both Git and the server. Needs the `sftp` block in `worklog.config.json` and an interactive terminal (it prompts for the password; never ask the user for the password or store it). Compares each file from the day's development commits (same set as `report`), ignoring CR, against: `work` tip → Live; `main` tip → Not uploaded; absent → Missing; neither → Different (someone else's change — have the user download + `worklog sync` before uploading over it). Also lists same-folder server files modified that day that are not in the commits, and uncommitted local changes. Exit 1 when anything needs attention.
 
 ## 5. Safety Rules for the AI
 

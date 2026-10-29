@@ -6,6 +6,7 @@ import { registerReportCommand } from './commands/report.js';
 import { registerTodayCommand } from './commands/today.js';
 import { registerStatusCommand } from './commands/status.js';
 import { registerDiscardCommand } from './commands/discard.js';
+import { registerVerifyCommand } from './commands/verify.js';
 
 const program = new Command();
 
@@ -22,5 +23,6 @@ registerDiscardCommand(program);
 registerReportCommand(program);
 registerTodayCommand(program);
 registerStatusCommand(program);
+registerVerifyCommand(program);
 
 await program.parseAsync(process.argv);

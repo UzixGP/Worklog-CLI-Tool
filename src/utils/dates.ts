@@ -2,10 +2,14 @@ import { WorklogError } from './errors.js';
 
 /** Local date as YYYY-MM-DD. */
 export function todayISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+  return isoDate(new Date());
+}
+
+/** A Date's local calendar day as YYYY-MM-DD. */
+export function isoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 

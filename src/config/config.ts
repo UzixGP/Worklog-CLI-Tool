@@ -9,6 +9,22 @@ export interface WorklogConfig {
   workBranch: string;
   /** Subject prefix used for production import commits. */
   syncCommitPrefix: string;
+  /** Server that mirrors the repo, used by `worklog verify`. Optional. */
+  sftp?: SftpConfig;
+}
+
+export interface SftpConfig {
+  host: string;
+  /** Defaults to 22. */
+  port?: number;
+  username: string;
+  /** Server folder that corresponds to the repository root. */
+  remoteRoot: string;
+  /**
+   * Base64 public key blob of the server, as FileZilla stores it in
+   * hostkeys.xml. When set, the connection is refused if the server differs.
+   */
+  hostKey?: string;
 }
 
 export const DEFAULT_CONFIG: WorklogConfig = {

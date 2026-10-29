@@ -110,6 +110,12 @@ export class GitService {
     }
   }
 
+  /** Raw content of a path at a Git reference, or null if it does not exist there. */
+  async readFileAt(ref: string, relPath: string): Promise<Buffer | null> {
+    if (!(await this.existsInRef(ref, relPath))) return null;
+    return this.git.showBuffer([`${ref}:${relPath}`]);
+  }
+
   async merge(branch: string): Promise<void> {
     await this.git.merge([branch]);
   }

@@ -32,10 +32,12 @@
     "chalk": "^5.4.1",
     "commander": "^12.1.0",
     "ora": "^8.2.0",
-    "simple-git": "^3.27.0"
+    "simple-git": "^3.27.0",
+    "ssh2-sftp-client": "^11.0.0"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",
+    "@types/ssh2-sftp-client": "^9.0.4",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0"
   }

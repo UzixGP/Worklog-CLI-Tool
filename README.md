@@ -237,6 +237,31 @@ A richer `git status` tailored to the snapshot workflow:
 - Last production sync
 - The five most recent commits on the current branch
 
+---
+
+### `worklog verify [files...]`
+
+End-of-day upload check. Connects to the server over SFTP (read-only — it never uploads, deletes, or changes anything), asks for the password on the terminal, and compares each file from the day's development commits with the server copy. Line endings are ignored, since local copies are CRLF and FileZilla uploads text as LF.
+
+```bash
+worklog verify                      # today's commits
+worklog verify -d 2026-10-23        # another day's commits, checked against the server now
+worklog verify path/to/file.cgi     # only these files
+```
+
+Each file lands in one of these groups:
+
+| Group | Meaning |
+| --- | --- |
+| Live | The server matches the latest commit on `work`. |
+| Not uploaded | The server still matches the last SFTP snapshot on `main`. |
+| Missing | Committed on `work`, absent from the server. |
+| Different | Matches neither — someone else changed it, or a different file landed. Download and `worklog sync` before uploading over it. |
+
+It also lists other files in the same server folders that were modified that day but are not in your commits (a wrong file picked in the upload dialog shows up here), and uncommitted local changes it could not check. Ends with the verified upload list, ready to paste. Exits `1` when anything needs attention.
+
+Requires an `sftp` block in `worklog.config.json` (see [Configuration](#configuration)).
+
 ## Configuration
 
 Defaults work out of the box. To override, drop a `worklog.config.json` in the **repository root** (of the repo you manage, not of WorkLog itself):
@@ -254,6 +279,7 @@ Defaults work out of the box. To override, drop a `worklog.config.json` in the *
 | `mainBranch` | `main` | Branch that mirrors the server (snapshot timeline). |
 | `workBranch` | `work` | Your development branch. |
 | `syncCommitPrefix` | `SFTP sync:` | Subject prefix that marks a commit as a production import. Reports use it to separate imports from development work. |
+| `sftp` | _(none)_ | Server used by `worklog verify`: `host`, `port` (22), `username`, `remoteRoot` (server folder that matches the repo root), and optional `hostKey` (base64 key blob from FileZilla's `hostkeys.xml`; the connection is refused if the server presents a different key). Never put a password here — `verify` asks for it each run. |
 
 Any key may be omitted; missing keys fall back to defaults. A malformed file is reported as an error rather than silently ignored.
 
@@ -279,7 +305,8 @@ vim up/catalog.cgi
 # Check where things stand:
 worklog today
 
-# End of day:
+# End of day, after uploading with FileZilla:
+worklog verify
 worklog report -o "reports/$(date +%F).md"
 ```
 
