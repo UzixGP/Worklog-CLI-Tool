@@ -115,7 +115,7 @@ Always safe to run. Run `worklog today` proactively before risky operations and 
 
 ### `worklog verify [files...] [-d date]` — upload check over SFTP
 
-Read-only on both Git and the server. Needs the `sftp` block in `worklog.config.json` and an interactive terminal (it prompts for the password; never ask the user for the password or store it). Compares each file from the day's development commits (same set as `report`), ignoring CR, against: `work` tip → Live; `main` tip → Not uploaded; absent → Missing; neither → Different (someone else's change — have the user download + `worklog sync` before uploading over it). Also lists same-folder server files modified that day that are not in the commits, and uncommitted local changes. Exit 1 when anything needs attention.
+Read-only on both Git and the server. Needs the `servers` (or legacy `sftp`) block in `worklog.config.json`; `-s/--server <name>` picks a server, otherwise `defaultServer` and an interactive terminal (it prompts for the password; never ask the user for the password or store it). Compares each file from the day's development commits (same set as `report`), ignoring CR, against: `work` tip → Live; `main` tip → Not uploaded; absent → Missing; neither → Different (someone else's change — have the user download + `worklog sync` before uploading over it). Also lists same-folder server files modified that day that are not in the commits, and uncommitted local changes. Exit 1 when anything needs attention.
 
 ## 5. Safety Rules for the AI
 

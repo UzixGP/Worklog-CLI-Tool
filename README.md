@@ -247,6 +247,7 @@ End-of-day upload check. Connects to the server over SFTP (read-only — it neve
 worklog verify                      # today's commits
 worklog verify -d 2026-10-23        # another day's commits, checked against the server now
 worklog verify path/to/file.cgi     # only these files
+worklog verify -s staging           # check another server from "servers"
 ```
 
 Each file lands in one of these groups:
@@ -260,7 +261,7 @@ Each file lands in one of these groups:
 
 It also lists other files in the same server folders that were modified that day but are not in your commits (a wrong file picked in the upload dialog shows up here), and uncommitted local changes it could not check. Ends with the verified upload list, ready to paste. Exits `1` when anything needs attention.
 
-Requires an `sftp` block in `worklog.config.json` (see [Configuration](#configuration)).
+Requires a `servers` (or single `sftp`) block in `worklog.config.json` (see [Configuration](#configuration)).
 
 ## Configuration
 
@@ -280,6 +281,9 @@ Defaults work out of the box. To override, drop a `worklog.config.json` in the *
 | `workBranch` | `work` | Your development branch. |
 | `syncCommitPrefix` | `SFTP sync:` | Subject prefix that marks a commit as a production import. Reports use it to separate imports from development work. |
 | `sftp` | _(none)_ | Server used by `worklog verify`: `host`, `port` (22), `username`, `remoteRoot` (server folder that matches the repo root), and optional `hostKey` (base64 key blob from FileZilla's `hostkeys.xml`; the connection is refused if the server presents a different key). Never put a password here — `verify` asks for it each run. |
+| `servers` | _(none)_ | Several named servers in the same shape as `sftp`, e.g. `{"production": {...}, "staging": {...}}`. `worklog verify --server <name>` picks one; used instead of `sftp` when present. |
+| `defaultServer` | first in `servers` | Server name that `worklog verify` checks when `--server` is not given. |
+| `localOnly` | `.gitignore`, `.gitattributes`, `worklog.config.json`, `CLAUDE.md`, `.claude/` | Repo-relative files that are never uploaded. `worklog verify` leaves them out of the day's check (and says so in one dim line); files you name on the command line are still checked. An entry ending in `/` covers a whole folder. Setting this key replaces the default list. |
 
 Any key may be omitted; missing keys fall back to defaults. A malformed file is reported as an error rather than silently ignored.
 

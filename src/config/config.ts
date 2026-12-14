@@ -9,8 +9,21 @@ export interface WorklogConfig {
   workBranch: string;
   /** Subject prefix used for production import commits. */
   syncCommitPrefix: string;
-  /** Server that mirrors the repo, used by `worklog verify`. Optional. */
+  /** Server that mirrors the repo, used by `worklog verify`. Optional (single-server form). */
   sftp?: SftpConfig;
+  /**
+   * Named servers for `worklog verify --server <name>` (e.g. "production", "staging").
+   * Used instead of `sftp` when present.
+   */
+  servers?: Record<string, SftpConfig>;
+  /** Server name from `servers` used when `--server` is not given. Defaults to the first one. */
+  defaultServer?: string;
+  /**
+   * Repo-relative files that only exist for the local repository and are never
+   * uploaded (e.g. .gitignore). `worklog verify` leaves them out of the day's
+   * check. An entry ending in "/" matches everything under that folder.
+   */
+  localOnly: string[];
 }
 
 export interface SftpConfig {
@@ -31,6 +44,7 @@ export const DEFAULT_CONFIG: WorklogConfig = {
   mainBranch: 'main',
   workBranch: 'work',
   syncCommitPrefix: 'SFTP sync:',
+  localOnly: ['.gitignore', '.gitattributes', 'worklog.config.json', 'CLAUDE.md', '.claude/'],
 };
 
 const CONFIG_FILENAME = 'worklog.config.json';
@@ -59,4 +73,36 @@ export async function loadConfig(repoRoot: string): Promise<WorklogConfig> {
       `Fix or delete ${configPath}`,
     );
   }
+}
+
+/**
+ * Pick the SFTP server for `worklog verify`: the named one from `servers`, else
+ * `defaultServer`, else the first in `servers`, else the legacy single `sftp` block.
+ */
+export function resolveServer(
+  config: WorklogConfig,
+  name?: string,
+): { name: string; sftp: SftpConfig } {
+  const servers = config.servers ?? {};
+  const names = Object.keys(servers);
+  if (name) {
+    const sftp = servers[name] ?? (name === 'sftp' ? config.sftp : undefined);
+    if (!sftp) {
+      throw new WorklogError(
+        `No server named "${name}" in ${CONFIG_FILENAME}.`,
+        names.length > 0 ? `Known servers: ${names.join(', ')}` : 'Add a "servers" block to the config.',
+      );
+    }
+    return { name, sftp };
+  }
+  if (names.length > 0) {
+    const def = config.defaultServer;
+    const pick = def !== undefined && servers[def] ? def : (names[0] as string);
+    return { name: pick, sftp: servers[pick] as SftpConfig };
+  }
+  if (config.sftp) return { name: 'sftp', sftp: config.sftp };
+  throw new WorklogError(
+    `No "servers" or "sftp" settings in ${CONFIG_FILENAME}.`,
+    'Add {"servers": {"name": {"host": "...", "username": "...", "remoteRoot": "/server/folder/for/repo/root"}}} to the config in the repo root.',
+  );
 }

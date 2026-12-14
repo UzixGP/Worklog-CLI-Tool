@@ -1,17 +1,17 @@
 import path from 'node:path';
 import chalk from 'chalk';
 import type { Command } from 'commander';
-import { loadConfig, type WorklogConfig } from '../config/config.js';
+import { loadConfig, resolveServer, type WorklogConfig } from '../config/config.js';
 import { GitService } from '../git/repo.js';
 import { buildReport } from '../report/generator.js';
 import { RemoteMirror, promptPassword } from '../sftp/server.js';
 import { isoDate, todayISO, validateDate } from '../utils/dates.js';
-import { WorklogError } from '../utils/errors.js';
 import { log, runAction } from '../utils/logger.js';
 import { toRepoRelative } from '../utils/paths.js';
 
 interface VerifyOptions {
   date?: string;
+  server?: string;
 }
 
 type UploadStatus =
@@ -50,6 +50,7 @@ export function registerVerifyCommand(program: Command): void {
     )
     .argument('[files...]', "specific files to check instead of the day's development commits")
     .option('-d, --date <date>', 'day whose commits to check, as YYYY-MM-DD (defaults to today)')
+    .option('-s, --server <name>', 'server from worklog.config.json "servers" to check (defaults to "defaultServer")')
     .action(runAction(verifyAction));
 }
 
@@ -57,22 +58,24 @@ async function verifyAction(files: string[], options: VerifyOptions): Promise<vo
   const git = new GitService();
   const root = await git.ensureRepo();
   const config = await loadConfig(root);
-  const sftp = config.sftp;
-  if (!sftp) {
-    throw new WorklogError(
-      'No "sftp" settings in worklog.config.json.',
-      'Add {"sftp": {"host": "...", "username": "...", "remoteRoot": "/server/folder/for/repo/root"}} to the config in the repo root.',
-    );
-  }
+  const { name: serverName, sftp } = resolveServer(config, options.server);
 
   const date = options.date ? validateDate(options.date) : todayISO();
+  // Local-only files (config "localOnly") are skipped for the day's commits; files named on the command line are always checked.
+  const committed =
+    files.length > 0 ? [] : (await buildReport(git, config, date)).filesModified.map((f) => f.path);
+  const skipped = committed.filter((p) => isLocalOnly(p, config.localOnly));
   const relPaths =
     files.length > 0
       ? [...new Set(files.map((f) => toRepoRelative(f, root)))].sort()
-      : (await buildReport(git, config, date)).filesModified.map((f) => f.path);
+      : committed.filter((p) => !isLocalOnly(p, config.localOnly));
 
   if (relPaths.length === 0) {
-    log.info(`No development commits on ${date}, nothing to verify.`);
+    log.info(
+      skipped.length > 0
+        ? `Only local-only files committed on ${date} (${skipped.join(', ')}), nothing to verify.`
+        : `No development commits on ${date}, nothing to verify.`,
+    );
     return;
   }
 
@@ -82,7 +85,7 @@ async function verifyAction(files: string[], options: VerifyOptions): Promise<vo
     .map((f) => f.path)
     .sort();
 
-  const password = await promptPassword(`SFTP password for ${sftp.username}@${sftp.host}: `);
+  const password = await promptPassword(`SFTP password for ${sftp.username}@${sftp.host} (${serverName}): `);
   const mirror = new RemoteMirror(sftp);
   await mirror.connect(password);
 
@@ -112,7 +115,7 @@ async function verifyAction(files: string[], options: VerifyOptions): Promise<vo
     await mirror.end();
   }
 
-  log.plain(render(date, `${sftp.username}@${sftp.host}`, results, strays, uncommitted));
+  log.plain(render(date, `${serverName} (${sftp.username}@${sftp.host})`, results, strays, uncommitted, skipped));
 
   if (results.some((r) => r.status !== 'live') || strays.length > 0) {
     process.exitCode = 1;
@@ -145,6 +148,11 @@ async function checkFile(
 /** Compare ignoring CR, since local copies are CRLF and FileZilla uploads text as LF. */
 function sameContent(a: Buffer, b: Buffer): boolean {
   return stripCR(a).equals(stripCR(b));
+}
+
+/** True for files that are never uploaded (config "localOnly"); an entry ending in "/" covers a whole folder. */
+function isLocalOnly(relPath: string, localOnly: string[]): boolean {
+  return localOnly.some((entry) => (entry.endsWith('/') ? relPath.startsWith(entry) : relPath === entry));
 }
 
 function stripCR(buf: Buffer): Buffer {
@@ -185,12 +193,14 @@ function render(
   results: FileResult[],
   strays: StrayUpload[],
   uncommitted: string[],
+  skipped: string[],
 ): string {
   const lines: string[] = [];
   const push = (s = '') => lines.push(s);
 
   push(chalk.bold.underline(`Upload Check — ${date}`));
   push(chalk.dim(`${results.length} file(s) checked on ${server}`));
+  if (skipped.length > 0) push(chalk.dim(`Skipped, local-only (worklog.config.json "localOnly"): ${skipped.join(', ')}`));
 
   for (const section of SECTIONS) {
     const matching = results.filter((r) => r.status === section.status);
