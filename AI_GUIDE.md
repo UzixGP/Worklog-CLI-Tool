@@ -39,7 +39,7 @@ npm run build
 
 **Always run worklog commands from inside the target repository** (any subdirectory is fine — the repo root is auto-detected). Running it inside the WorkLog source folder itself is almost never what the user wants.
 
-Exit codes: `0` success, `1` failure (an error line starting with `x` plus a hint is printed). Non-interactive: no command ever prompts; safe to run unattended.
+Exit codes: `0` success, `1` failure (an error line starting with `x` plus a hint is printed). Non-interactive except two prompts: `verify` asks for the SFTP password, and `pr push` asks for confirmation unless `--yes` is given.
 
 ## 3. Mapping User Requests to Commands
 
@@ -54,6 +54,9 @@ Exit codes: `0` success, `1` failure (an error line starting with `x` plus a hin
 | "what did I do on <date>" | `worklog report -d YYYY-MM-DD` |
 | "where am I / what's my status / anything pending?" | `worklog today` (quick) or `worklog status` (detailed) |
 | "I'm done for the day" / "did all my files get uploaded?" / "check the server has my changes" | `worklog verify` (or `-d YYYY-MM-DD`, or explicit files) — the user must run it in their own terminal, it prompts for the SFTP password |
+| "what's different from GitHub" / "what can go in a PR" | `worklog pr compare` |
+| "make today's pull requests" / "send these to GitHub" | `worklog pr compare` → show the user the list → `worklog pr prepare <files...>` (or `--newer`) → show the summary and checks → **wait for the user's OK** → `worklog pr push --yes` → give the printed links |
+| "were my PRs merged?" | `worklog pr status` |
 
 Commit message style the user prefers (imperative, concise, no prefix):
 `Fix brand URL generation`, `Add crawlers for vendors 24, 489 and 106`, `Fix generic pre-dispatch image matching`.
@@ -117,6 +120,10 @@ Always safe to run. Run `worklog today` proactively before risky operations and 
 
 Read-only on both Git and the server. Needs the `servers` (or legacy `sftp`) block in `worklog.config.json`; `-s/--server <name>` picks a server, otherwise `defaultServer` and an interactive terminal (it prompts for the password; never ask the user for the password or store it). Compares each file from the day's development commits (same set as `report`), ignoring CR, against: `work` tip → Live; `main` tip → Not uploaded; absent → Missing; neither → Different (someone else's change — have the user download + `worklog sync` before uploading over it). Also lists same-folder server files modified that day that are not in the commits, and uncommitted local changes. Exit 1 when anything needs attention.
 
+### `worklog pr compare|prepare|push|status` — pull requests per GitHub repo
+
+Needs the `pr` block in `worklog.config.json` and one clean clone per target (`core.autocrlf=false`). `compare` and `status` are read-only (they fetch). `prepare` writes only inside the clones: a branch from `origin/<base>`, the files from the last commit on `work` with GitHub's line endings per file, one commit, then the checks; exit 1 if a check fails. It refuses `github-newer` / `both-changed` files unless `--force` (do not add `--force` without the user's say-so), a branch already on GitHub, and a dirty clone. `push` re-runs the checks, pushes only the prepared branch and prints prefilled pull request links; it never pushes the base branch and never deletes anything. Plans are in `.git/worklog/pr/`.
+
 ## 5. Safety Rules for the AI
 
 1. **Never commit development work on `main`.** `main` is exclusively for `SFTP sync:` snapshot commits created by `worklog sync` or `worklog discard`.
@@ -132,6 +139,7 @@ Read-only on both Git and the server. Needs the `servers` (or legacy `sftp`) blo
    - after `discard`, `git diff main work -- <path>` should show no content difference for the named file, while the prior development commit should still appear in `git log --all`;
    - after `commit`, `git log --oneline -1 work` should show the new message.
 7. If a command fails, read the printed hint — every WorkLog error includes its own recovery instruction.
+8. **`worklog pr push` publishes to GitHub.** Run it only after the user has seen the `prepare` summary (files, title, checks) and said go for that exact list. Pass `--yes` only then.
 
 ## 6. Configuration
 
@@ -149,17 +157,26 @@ All keys optional; these are the defaults. Before working in an unfamiliar repo,
 
 ## 7. Codebase Map (for modifying the tool itself)
 
-TypeScript, Node ≥ 18, ESM (`"type": "module"`, NodeNext resolution — **relative imports need `.js` extensions**). Build with `npm run build`; run from source with `npm run dev -- <command>`; no test suite yet.
+TypeScript, Node ≥ 18, ESM (`"type": "module"`, NodeNext resolution — **relative imports need `.js` extensions**). Build with `npm run build`; run from source with `npm run dev -- <command>`; `npm test` builds and runs the end-to-end tests of `worklog pr` (`test/pr.test.mjs`, throwaway repos, no network).
 
 ```text
-src/index.ts               commander program; registers the six commands
+src/index.ts               commander program; registers the commands
 src/commands/sync.ts       normal SFTP import and merge
 src/commands/commit.ts     development commits on work
 src/commands/discard.ts    authoritative replacement of tracked files
 src/commands/report.ts     daily report command
 src/commands/today.ts      quick repository dashboard
 src/commands/status.ts     detailed repository status
-src/git/repo.ts            GitService — the ONLY place that touches simple-git/git
+src/commands/verify.ts     read-only SFTP upload check
+src/commands/pr.ts         worklog pr compare / prepare / push / status
+src/pr/repo.ts             Repo: byte-exact git runner for the clones; target mapping and clone checks
+src/pr/compare.ts          newer-side classification by content history; your recent files
+src/pr/eol.ts              line-ending detection / conversion, binary detection
+src/pr/checks.ts           branch checks (deletes, plan match, limits, never-upload, secrets, EOL noise)
+src/pr/plan.ts             plans in .git/worklog/pr/
+src/pr/links.ts            web URL of a remote, prefilled compare links
+src/sftp/server.ts         read-only SFTP mirror for verify
+src/git/repo.ts            GitService — the ONLY place that touches simple-git for the local repo's workflow
 src/report/generator.ts    buildReport (data) + renderTerminal/renderMarkdown (presentation)
 src/config/config.ts       loadConfig + DEFAULT_CONFIG
 src/utils/paths.ts         absolute-or-relative input to repo-relative Git path
@@ -172,7 +189,7 @@ src/types/index.ts         CommitInfo, FileChange, ReportData
 Conventions when extending:
 
 - New commands: create `src/commands/<name>.ts`, export a `register…Command(program)` function, wire it in `index.ts`, wrap the action in `runAction`.
-- All Git access goes through `GitService` — never call simple-git or shell out to git from a command module.
+- All Git access for the sync/commit workflow goes through `GitService`. The `pr` modules use `Repo` (`src/pr/repo.ts`) instead, because they need exact file bytes and real exit codes from the clones; don't call git any other way.
 - Expected failures: `throw new WorklogError(message, hint)` — never `process.exit` inside command logic.
 - New report formats: add a renderer in `src/report/` that takes `ReportData`; do not touch `buildReport`.
 - **Gotcha:** simple-git does NOT raise errors for git commands that exit non-zero with empty stderr (e.g. `git diff --quiet`). Detect state from command *output*, not exit codes (see `hasStagedChanges`).

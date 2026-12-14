@@ -1,7 +1,7 @@
 {
   "name": "worklog",
-  "version": "0.2.0",
-  "description": "CLI that automates a Git-based SFTP sync workflow and generates daily work reports",
+  "version": "0.3.0",
+  "description": "CLI that automates a Git-based SFTP sync workflow, daily work reports, upload checks and per-repo GitHub pull requests",
   "type": "module",
   "license": "MIT",
   "bin": {
@@ -15,7 +15,8 @@
     "build": "tsc",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/pr.test.mjs"
   },
   "engines": {
     "node": ">=18"

@@ -1,6 +1,6 @@
 # WorkLog CLI
 
-A standalone CLI that automates a Git-based workflow for codebases that live on a server you can only reach through **SFTP** — no `git pull`, no remote. It also generates daily work reports from your Git history.
+A standalone CLI that automates a Git-based workflow for codebases that live on a server you can only reach through **SFTP** — no `git pull`, no remote. It also generates daily work reports from your Git history, checks your uploads against the server, and turns your work into pull requests for the GitHub repositories your team keeps as the record.
 
 Built with **TypeScript** and **Node.js**, designed to work with **any Git repository**.
 
@@ -17,6 +17,8 @@ Built with **TypeScript** and **Node.js**, designed to work with **any Git repos
   - [worklog report](#worklog-report)
   - [worklog today](#worklog-today)
   - [worklog status](#worklog-status)
+  - [worklog verify](#worklog-verify-files)
+  - [worklog pr](#worklog-pr--pull-requests-for-each-github-repo)
 - [Configuration](#configuration)
 - [A Typical Day](#a-typical-day)
 - [How Sync Works Internally](#how-sync-works-internally)
@@ -263,6 +265,52 @@ It also lists other files in the same server folders that were modified that day
 
 Requires a `servers` (or single `sftp`) block in `worklog.config.json` (see [Configuration](#configuration)).
 
+### `worklog pr` — pull requests for each GitHub repo
+
+The server is the source of truth, but the team keeps a record on GitHub: one repository per site, reviewed through pull requests. `worklog pr` turns your committed work into those pull requests: **one branch, one commit and one pull request per repository**, built in clean clones of the GitHub repos so your local repository never needs a GitHub remote.
+
+```bash
+worklog pr compare                    # your files from the last 14 days vs GitHub
+worklog pr prepare --newer            # branch + commit in each clone, then the checks (nothing pushed)
+worklog pr push                       # re-check, confirm, push the branch, print prefilled PR links
+worklog pr status                     # not pushed / pushed / merged / merged (squash)
+```
+
+**compare** classifies each file you committed (server imports are ignored) against the clone's base branch, with line endings ignored:
+
+| Status | Meaning | Sent? |
+| --- | --- | --- |
+| `local-newer` | GitHub has an older version of your file | yes |
+| `local-only` | Not on GitHub yet | yes, when it comes from your own commit |
+| `github-newer` | Your copy is an older version of GitHub's | no: download the newer one first |
+| `both-changed` | Each side changed since they last matched | no: merge by hand (or `--force`) |
+| `same` | Identical apart from line endings | nothing to send |
+
+Your repo and GitHub share no history, so "newer" is decided by content: if GitHub's current version appears anywhere in your history of that file, GitHub is behind you; if yours appears in GitHub's history, you are behind.
+
+**prepare** `[files...]` (or `--newer` for everything compare marks ready):
+- creates `<branchPrefix><date>` from `origin/<base>` in each clone (refuses if the branch is already on GitHub; `--replace` rebuilds an unpushed one);
+- writes each file **from your last commit on `work`**, never from the working tree, with **GitHub's line endings for that file** (new files get `newFileEol`, binaries are copied byte for byte), so the diff shows only real changes;
+- commits with the title (`--title`, default `<titlePrefix>changes <date> (N files)`) and an author from `pr.author`;
+- writes a description: your `-m` / `--body-file` text plus one `## <commit subject>` section per fix, listing its files;
+- runs the checks and prints the result. Nothing leaves your machine.
+
+**Checks** (run by `prepare`, and again by `push`, which refuses on any error): only added or modified files (no deletes, no renames), exactly the planned files, at most `maxFiles`, nothing on the never-upload list (`.env`, `*.log`, keys, dumps, `.gitignore`, ... plus your own patterns), no secrets in added lines (private keys, cloud and GitHub tokens, hard-coded passwords, credentials in URLs). Diffs that are only line-ending noise are reported.
+
+**push** asks for confirmation (or `--yes`), pushes only the prepared branch (never the base branch), and prints, for each repository, a link that opens GitHub's "new pull request" page with the title and description already filled in. Works with GitHub and GitHub Enterprise.
+
+**status** reports each repository as `NOT PUSHED`, `PUSHED, not merged yet`, `MERGED`, or `MERGED (squash/rebase)` (recognised by the files themselves, since a squash merge creates a new commit).
+
+Plans are kept in `.git/worklog/pr/` of your repository, so they are never committed or uploaded.
+
+**Setup:** clone each GitHub repository once, with exact bytes:
+
+```bash
+git clone -c core.autocrlf=false https://github.com/you/site-a.git ../clones/site-a
+```
+
+then add a `pr` block to `worklog.config.json` (see [Configuration](#configuration)). `worklog pr` refuses a clone with `core.autocrlf` on, because its files would no longer be GitHub's bytes.
+
 ## Configuration
 
 Defaults work out of the box. To override, drop a `worklog.config.json` in the **repository root** (of the repo you manage, not of WorkLog itself):
@@ -284,6 +332,39 @@ Defaults work out of the box. To override, drop a `worklog.config.json` in the *
 | `servers` | _(none)_ | Several named servers in the same shape as `sftp`, e.g. `{"production": {...}, "staging": {...}}`. `worklog verify --server <name>` picks one; used instead of `sftp` when present. |
 | `defaultServer` | first in `servers` | Server name that `worklog verify` checks when `--server` is not given. |
 | `localOnly` | `.gitignore`, `.gitattributes`, `worklog.config.json`, `CLAUDE.md`, `.claude/` | Repo-relative files that are never uploaded. `worklog verify` leaves them out of the day's check (and says so in one dim line); files you name on the command line are still checked. An entry ending in `/` covers a whole folder. Setting this key replaces the default list. |
+
+| `pr` | _(none)_ | Settings for `worklog pr`, below. |
+
+`pr` block:
+
+```json
+{
+  "pr": {
+    "targets": [
+      { "name": "site-a", "localDir": "site-a.com/", "clone": "../clones/site-a" },
+      { "name": "site-b", "localDir": "site-b.com/", "clone": "../clones/site-b", "baseBranch": "master" }
+    ],
+    "branchPrefix": "yourname/",
+    "titlePrefix": "Yourname: ",
+    "maxFiles": 20,
+    "neverUpload": ["*.ini", "config/local.*"],
+    "author": { "name": "Your Name", "email": "you@example.com" }
+  }
+}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `targets[].name` | — | Short name for output and `--target`. |
+| `targets[].localDir` | — | Folder of your repository that maps to the GitHub repo's root (`""` = the whole repository). `site-a.com/app/x.php` is sent as `app/x.php`. |
+| `targets[].clone` | — | Path to the clean clone (absolute, or relative to your repository root). |
+| `targets[].baseBranch` | the clone's `origin/HEAD`, else `main` | Branch pull requests go into. |
+| `branchPrefix` | `""` | Put before the date in branch names, so yours never collide with a teammate's. |
+| `titlePrefix` | `""` | Put before the default title. |
+| `maxFiles` | `20` | Most files per pull request; split bigger days with `--branch`. |
+| `neverUpload` | built-in list | Extra `*` patterns (path or file name) that are never sent. |
+| `author` | the clone's git config | Author of the pull request commits. |
+| `newFileEol` | `lf` | Line ending for files that are new on GitHub. |
 
 Any key may be omitted; missing keys fall back to defaults. A malformed file is reported as an error rather than silently ignored.
 
@@ -312,6 +393,12 @@ worklog today
 # End of day, after uploading with FileZilla:
 worklog verify
 worklog report -o "reports/$(date +%F).md"
+
+# Record the day on GitHub:
+worklog pr compare
+worklog pr prepare --newer -m "Fixes from support tickets"
+worklog pr push                     # then open the printed links
+worklog pr status                   # the next morning: merged?
 ```
 
 ## How Sync Works Internally
@@ -347,8 +434,10 @@ If anything fails mid-flight while changes are stashed, WorkLog tells you the st
 ```text
 src/
   index.ts        CLI entry point (commander)
-  commands/       One module per command (sync, commit, discard, report, today, status)
+  commands/       One module per command (sync, commit, discard, report, today, status, verify, pr)
   git/            GitService — all Git access isolated behind one class (simple-git)
+  pr/             worklog pr: Repo (byte-exact git runner for clones), compare, line endings, checks, plans, links
+  sftp/           Read-only SFTP mirror used by verify
   report/         Report data collection + terminal/Markdown renderers
   config/         Config file loading with defaults
   utils/          Logger, error type, date helpers, repo-relative path helper
@@ -368,7 +457,10 @@ npm install
 npm run dev -- report        # run from source via tsx
 npm run typecheck            # tsc --noEmit
 npm run build                # compile to dist/
+npm test                     # build, then end-to-end tests of worklog pr in throwaway repos
 ```
+
+The tests create a bare "GitHub" repository, two clones and an SFTP-style local repository in a temp folder, and cover every compare status, line-ending preservation, push, squash-merge detection, and the blocking checks. No network is used.
 
 An `AI_GUIDE.md` in this repository documents the tool for AI assistants that operate it on the user's behalf.
 

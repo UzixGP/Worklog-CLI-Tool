@@ -24,6 +24,36 @@ export interface WorklogConfig {
    * check. An entry ending in "/" matches everything under that folder.
    */
   localOnly: string[];
+  /** Settings for `worklog pr`: which local folders go to which GitHub clone. Optional. */
+  pr?: PrConfig;
+}
+
+/** One local folder that is published as its own GitHub repository. */
+export interface PrTarget {
+  /** Short name used in output and with --target. */
+  name: string;
+  /** Repo-relative folder whose files map to the clone's root ("" or "." = the whole repository). */
+  localDir: string;
+  /** Path to a clean clone of the GitHub repo (absolute, or relative to the repo root). */
+  clone: string;
+  /** Branch pull requests go into. Defaults to the clone's origin HEAD, else "main". */
+  baseBranch?: string;
+}
+
+export interface PrConfig {
+  targets: PrTarget[];
+  /** Prefix for branch names, e.g. "yourname/". The date is appended. */
+  branchPrefix?: string;
+  /** Prefix for pull request titles, e.g. "Yourname: ". */
+  titlePrefix?: string;
+  /** Most files allowed in one pull request (default 20). */
+  maxFiles?: number;
+  /** Patterns of files that must never be published ("*" wildcard; matched against the path and the file name). */
+  neverUpload?: string[];
+  /** Author for the pull request commits; defaults to the clone's own git config. */
+  author?: { name: string; email: string };
+  /** Line ending for files that are new on GitHub (default "lf"). */
+  newFileEol?: 'lf' | 'crlf';
 }
 
 export interface SftpConfig {
